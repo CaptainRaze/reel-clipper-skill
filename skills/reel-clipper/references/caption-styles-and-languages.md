@@ -13,13 +13,18 @@
 
 ## 2. 9:16 Mobile Safe Zones (1080×1920)
 
-Instagram Reels, YouTube Shorts, and TikTok overlay buttons and text on the edges:
-- **Bottom 22% (`~420px`)**: username, caption description, audio ticker → captions default to `margin_v = 480`!
-- **Right 13% (`~140px`)**: like, comment, share, remix icons → `MarginR = 140`.
-- **Left 8% (`~90px`)**: visual breathing room → `MarginL = 90`.
-- **Top 12% (`~230px`)**: status bar / "Reels" header → `HookBanner` sits at `MarginV = 230` (top-aligned).
+Full diagram and pixel table: [safe-zone-blueprint.md](./safe-zone-blueprint.md).
 
-Keep caption chunks to **3–4 words max** (≈24 characters) so viewers read each phrase effortlessly without pausing.
+Instagram Reels, YouTube Shorts, and TikTok reserve red danger zones around the edges:
+- **Top danger zone (`y: 0–290`)**: status bar / "Reels" header → kept completely empty!
+- **Text Hook zone (`y: 310–510`)**: `HookBanner` sits at `Alignment=8, MarginV=320` (centered inside the safe zone).
+- **Eyeline zone (`y: 690–795`)**: `smart-crop` and `blur-pad` align speaker eyes around `38.5%` (`y≈740px`).
+- **Captions zone (`y: 1125–1275`)**: **NOT at the top, NOT at the bottom!** Default `margin_v = 665` (`Alignment=2` → bottom edge `y=1255px`), right in the mid-lower sweet spot.
+- **Images / B-roll zone (`y: 1295–1610`)**: reserved below captions for optional `overlay_image` cards.
+- **Right buttons danger zone (`x: 865–1080`)**: like, comment, share, remix buttons → `MarginR = 215` (and `MarginL = 95`).
+- **Bottom danger zone (`y: 1630–1920`)**: username, caption, audio ticker → kept completely empty!
+
+Keep caption chunks to **3 words max** (≈19 characters) so every line stays strictly inside the `770px` safe-zone width without clipping behind right-side buttons.
 
 ## 3. Hinglish Caption Rules (Hindi Written in English Script)
 

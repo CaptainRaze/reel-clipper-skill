@@ -22,6 +22,17 @@ TARGET_W = 1080
 TARGET_H = 1920
 TARGET_FPS = 30
 
+# Safe-zone constants (1080x1920) matched to the Reels/Shorts safe-zone blueprint:
+SAFE_CENTER_X = 480          # Horizontal center of safe zone (x: 95..865, clears right buttons x>=865)
+SAFE_EYELINE_RATIO = 0.385   # Speaker eyes land at ~38.5% down (~740px on 1920h)
+BLUR_PAD_FG_Y = 530          # Top Y for foreground 16:9 frame (puts eyes at ~740px, hook above, captions below)
+DEFAULT_MARGIN_V = 665       # Captions zone: bottom at y=1255 (~y 1125-1275 sweet spot)
+IMAGE_ZONE_BOTTOM_Y = 1295   # Images zone below captions: y 1295..1610 (clears bottom danger zone y>=1630)
+IMAGE_ZONE_BOTTOM_H = 310
+IMAGE_ZONE_TOP_Y = 320       # Alternate images zone under top hook: y 320..560
+IMAGE_ZONE_TOP_H = 240
+IMAGE_ZONE_MAX_W = 680
+
 
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower()).strip("-")
@@ -151,16 +162,16 @@ def _choose_video_encoder(preference: str, preset: str, crf: int) -> tuple[str, 
     ]
 
 
-def _detect_face_center_x(video_path: Path, start: float, end: float, src_w: int) -> int | None:
-    """Quickly sample up to 7 frames in [start, end] at 320px width for median speaker X center."""
+def _detect_face_focus(video_path: Path, start: float, end: float, src_w: int, src_h: int) -> tuple[int | None, int | None]:
+    """Quickly sample up to 7 frames in [start, end] at 320px width for median speaker (x, eye_y)."""
     if importlib.util.find_spec("cv2") is None:
-        return None
+        return None, None
     try:
         import cv2  # type: ignore
 
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
-            return None
+            return None, None
         fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
         cascade = cv2.CascadeClassifier(cascade_path)
@@ -168,7 +179,8 @@ def _detect_face_center_x(video_path: Path, start: float, end: float, src_w: int
         duration = max(0.5, end - start)
         sample_count = min(7, max(3, int(duration / 6.0) + 2))
         step = duration / sample_count
-        centers: list[float] = []
+        xs: list[float] = []
+        eye_ys: list[float] = []
 
         for i in range(sample_count):
             ts = start + (i + 0.5) * step
@@ -183,17 +195,23 @@ def _detect_face_center_x(video_path: Path, start: float, end: float, src_w: int
             if len(faces) == 0:
                 continue
             largest = max(faces, key=lambda f: f[2] * f[3])
-            fx, _, fw, _ = largest
-            centers.append((fx + fw / 2.0) / scale)
+            fx, fy, fw, fh = largest
+            xs.append((fx + fw / 2.0) / scale)
+            # Eyes sit roughly 38% down from top of frontal face bounding box.
+            eye_ys.append((fy + fh * 0.38) / scale)
 
         cap.release()
-        if not centers:
-            return None
-        centers.sort()
-        median_x = centers[len(centers) // 2]
-        return int(max(0, min(src_w, round(median_x))))
+        if not xs:
+            return None, None
+        xs.sort()
+        eye_ys.sort()
+        mid = len(xs) // 2
+        return (
+            int(max(0, min(src_w, round(xs[mid])))),
+            int(max(0, min(src_h, round(eye_ys[mid])))),
+        )
     except Exception:
-        return None
+        return None, None
 
 
 def _build_reframe_filter(
@@ -201,16 +219,19 @@ def _build_reframe_filter(
     src_h: int,
     mode: str,
     focus_x: int | None,
+    eye_y: int | None,
 ) -> str:
     if mode == "blur-pad":
-        # Downscale background to 270x480 before blurring: visually identical, ~15x faster than full-HD boxblur.
+        # Place 16:9 foreground so speaker eyeline hits y~740 (38.5%), leaving hook above & captions below.
+        fg_h = int(round(min(TARGET_H, TARGET_W * (src_h / max(src_w, 1)))))
+        fg_y = BLUR_PAD_FG_Y if fg_h <= 700 else max(290, int(round((TARGET_H - fg_h) * 0.38)))
         return (
             f"split=2[bg][fg];"
             f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
             f"crop=270:480,gblur=sigma=8,eq=brightness=-0.12,"
             f"scale={TARGET_W}:{TARGET_H}:flags=fast_bilinear[bgb];"
             f"[fg]scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=decrease:flags=bicubic[fgs];"
-            f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1"
+            f"[bgb][fgs]overlay=(W-w)/2:{fg_y},setsar=1"
         )
 
     # Calculate 9:16 crop rectangle inside source dimensions.
@@ -221,7 +242,9 @@ def _build_reframe_filter(
         crop_w = int(round(crop_h * target_ratio))
         crop_w -= crop_w % 2
         if focus_x is not None and mode == "smart-crop":
-            crop_x = int(max(0, min(src_w - crop_w, focus_x - crop_w // 2)))
+            # Align speaker horizontally toward safe-zone center (slightly left of UI buttons).
+            target_in_crop_x = int(round(crop_w * (SAFE_CENTER_X / TARGET_W)))
+            crop_x = int(max(0, min(src_w - crop_w, focus_x - target_in_crop_x)))
         else:
             crop_x = (src_w - crop_w) // 2
         crop_y = 0
@@ -230,7 +253,12 @@ def _build_reframe_filter(
         crop_h = int(round(crop_w / target_ratio))
         crop_h -= crop_h % 2
         crop_x = 0
-        crop_y = (src_h - crop_h) // 2
+        if eye_y is not None and mode == "smart-crop":
+            # Align speaker's eyeline vertically to ~38.5% down the 9:16 frame.
+            target_in_crop_y = int(round(crop_h * SAFE_EYELINE_RATIO))
+            crop_y = int(max(0, min(src_h - crop_h, eye_y - target_in_crop_y)))
+        else:
+            crop_y = (src_h - crop_h) // 2
 
     return f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={TARGET_W}:{TARGET_H}:flags=bicubic,setsar=1"
 
@@ -265,10 +293,11 @@ def _render_single_reel(
     words = clip.get("words") or []
 
     focus_x = None
+    eye_y = None
     if reframe_mode == "smart-crop":
-        focus_x = _detect_face_center_x(source_video, start, end, src_w)
+        focus_x, eye_y = _detect_face_focus(source_video, start, end, src_w, src_h)
 
-    # Generate real-time ASS + SRT sidecar files.
+    # Generate real-time ASS + SRT sidecar files inside the Reels/Shorts safe zone.
     ass_path = out_dir / f"{clip_id}_{slug}.ass"
     srt_path = out_dir / f"{clip_id}_{slug}.srt"
     ass_text, srt_text = build_ass_and_srt(
@@ -277,19 +306,20 @@ def _render_single_reel(
         font_override=font_override,
         hook_text=hook_text,
         hook_duration=float(clip.get("hook_duration", 3.2)),
-        max_words=int(clip.get("max_words", 4)),
-        margin_v=int(clip.get("margin_v", 480)),
+        max_words=int(clip.get("max_words", 3)),
+        margin_v=int(clip.get("margin_v", DEFAULT_MARGIN_V)),
     )
     ass_path.write_text(ass_text, encoding="utf-8")
     srt_path.write_text(srt_text, encoding="utf-8")
 
     out_mp4 = out_dir / f"{clip_id}_{slug}.mp4"
     escaped_ass = _escape_ass_path(ass_path)
-    reframe_expr = _build_reframe_filter(src_w, src_h, reframe_mode, focus_x)
+    reframe_expr = _build_reframe_filter(src_w, src_h, reframe_mode, focus_x, eye_y)
 
     # Fast input-level seeking (-ss / -t before -i) skips decoding the video from 0:00!
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "0"]
     filter_parts: list[str] = []
+    next_input_idx = 0
 
     if hook_teaser and isinstance(hook_teaser, dict):
         h_start = max(0.0, float(hook_teaser["start"]))
@@ -299,6 +329,7 @@ def _render_single_reel(
             "-ss", f"{h_start:.3f}", "-t", f"{h_dur:.3f}", "-i", str(source_video),
             "-ss", f"{start:.3f}", "-t", f"{main_dur:.3f}", "-i", str(source_video),
         ]
+        next_input_idx = 2
         flash_out = f",fade=t=out:st={max(0.0, h_dur - 0.10):.3f}:d=0.10:color=white" if flash else ""
         flash_in = ",fade=t=in:st=0:d=0.10:color=white" if flash else ""
         filter_parts.append(
@@ -317,6 +348,7 @@ def _render_single_reel(
         a_in = "[ca]"
     else:
         cmd += ["-ss", f"{start:.3f}", "-t", f"{main_dur:.3f}", "-i", str(source_video)]
+        next_input_idx = 1
         filter_parts.append(f"[0:v]fps={TARGET_FPS},setpts=PTS-STARTPTS,setsar=1[cv]")
         if has_audio:
             filter_parts.append("[0:a]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[ca]")
@@ -324,7 +356,32 @@ def _render_single_reel(
         a_in = "[ca]"
 
     filter_parts.append(f"{v_in}{reframe_expr}[vr]")
-    filter_parts.append(f"[vr]ass='{escaped_ass}',format=yuv420p[vout]")
+
+    # Optional B-roll / image card placed inside the safe Images zone (bottom y=1295..1610 or top y=320..560).
+    overlay_cfg = clip.get("overlay_image")
+    v_before_ass = "[vr]"
+    if isinstance(overlay_cfg, dict) and overlay_cfg.get("path"):
+        img_path = Path(str(overlay_cfg["path"])).expanduser()
+        if not img_path.is_absolute():
+            img_path = (out_dir.parent / img_path).resolve()
+        if img_path.is_file():
+            img_idx = next_input_idx
+            cmd += ["-i", str(img_path)]
+            img_pos = str(overlay_cfg.get("position") or "bottom").lower()
+            img_start = max(0.0, float(overlay_cfg.get("start", 0.0)))
+            img_end = float(overlay_cfg.get("end", 9999.0))
+            box_h = IMAGE_ZONE_TOP_H if img_pos == "top" else IMAGE_ZONE_BOTTOM_H
+            box_y = IMAGE_ZONE_TOP_Y if img_pos == "top" else IMAGE_ZONE_BOTTOM_Y
+            filter_parts.append(
+                f"[{img_idx}:v]scale={IMAGE_ZONE_MAX_W}:{box_h}:force_original_aspect_ratio=decrease[ovimg]"
+            )
+            filter_parts.append(
+                f"[vr][ovimg]overlay=x={SAFE_CENTER_X}-w/2:y={box_y}+({box_h}-h)/2:"
+                f"enable='between(t,{img_start:.3f},{img_end:.3f})'[vov]"
+            )
+            v_before_ass = "[vov]"
+
+    filter_parts.append(f"{v_before_ass}ass='{escaped_ass}',format=yuv420p[vout]")
 
     if has_audio:
         # Fast, zero-buffer dynamics polish (replaces slow buffering loudnorm filter).
@@ -386,6 +443,7 @@ def _render_single_reel(
         "hook_text": hook_text,
         "reframe_mode": reframe_mode,
         "face_focus_x": focus_x,
+        "face_eye_y": eye_y,
         "social_caption": clip.get("social_caption", ""),
     }
 

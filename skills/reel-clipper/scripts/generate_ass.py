@@ -17,7 +17,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "emphasis": "&H0048FF5C&",     # Punch green for power words
         "outline": "&H00000000&",      # Jet black thick stroke
         "back": "&H80000000&",
-        "font_size": 78,
+        "font_size": 70,
         "outline_w": 6,
         "shadow": 3,
         "border_style": 1,
@@ -30,7 +30,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "emphasis": "&H00B43CFF&",     # Hot magenta
         "outline": "&H00120818&",
         "back": "&H80000000&",
-        "font_size": 76,
+        "font_size": 68,
         "outline_w": 5,
         "shadow": 4,
         "border_style": 1,
@@ -43,7 +43,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "emphasis": "&H0080DCFF&",
         "outline": "&H00181818&",
         "back": "&H50000000&",
-        "font_size": 66,
+        "font_size": 60,
         "outline_w": 3,
         "shadow": 2,
         "border_style": 1,
@@ -56,7 +56,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "emphasis": "&H0066FF99&",
         "outline": "&H00141414&",
         "back": "&HAA000000&",         # Semi-opaque dark box
-        "font_size": 68,
+        "font_size": 62,
         "outline_w": 14,
         "shadow": 0,
         "border_style": 3,             # Opaque box background
@@ -147,8 +147,8 @@ def _normalize_words(raw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _chunk_words(
     words: list[dict[str, Any]],
-    max_words: int = 4,
-    max_chars: int = 24,
+    max_words: int = 3,
+    max_chars: int = 19,
     gap_threshold: float = 0.45,
 ) -> list[list[dict[str, Any]]]:
     chunks: list[list[dict[str, Any]]] = []
@@ -196,8 +196,8 @@ def build_ass_and_srt(
     font_override: str | None = None,
     hook_text: str | None = None,
     hook_duration: float = 3.2,
-    max_words: int = 4,
-    margin_v: int = 480,
+    max_words: int = 3,
+    margin_v: int = 665,
 ) -> tuple[str, str]:
     style = STYLES.get(style_name, STYLES["hormozi"])
     norm_words = _normalize_words(words)
@@ -206,6 +206,14 @@ def build_ass_and_srt(
     font_name = font_override or DEFAULT_FONTS[script_type]
     use_upper = bool(style["uppercase"]) and script_type == "latin"
 
+    # Reels / Shorts / TikTok safe-zone layout (1080x1920):
+    # - Top danger zone:    y 0-290   (avoid completely)
+    # - Text hook zone:     y 310-510 (Alignment=8, MarginV=320)
+    # - Eyeline zone:       y 690-795 (handled by smart-crop / blur-pad in render_reel.py)
+    # - Captions zone:      y 1125-1275 (Alignment=2, MarginV=665 -> bottom at y=1255)
+    # - Images zone:        y 1295-1610 (handled by optional overlay_image in render_reel.py)
+    # - Right buttons zone: x 865-1080 (MarginR=215 keeps text clear of UI buttons)
+    # - Bottom danger zone: y 1630-1920 (avoid completely)
     header = f"""[Script Info]
 Title: Reel Clipper Real-Time Captions
 ScriptType: v4.00+
@@ -216,8 +224,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},{style['font_size']},{style['primary']},{style['active']},{style['outline']},{style['back']},-1,0,0,0,100,100,1,0,{style['border_style']},{style['outline_w']},{style['shadow']},2,90,140,{margin_v},1
-Style: HookBanner,{font_name},62,&H00000000&,&H00000000&,&H0000EAFF&,&H0000EAFF&,-1,0,0,0,100,100,1,0,3,18,0,8,90,90,230,1
+Style: Caption,{font_name},{style['font_size']},{style['primary']},{style['active']},{style['outline']},{style['back']},-1,0,0,0,100,100,1,0,{style['border_style']},{style['outline_w']},{style['shadow']},2,95,215,{margin_v},1
+Style: HookBanner,{font_name},58,&H00000000&,&H00000000&,&H0000EAFF&,&H0000EAFF&,-1,0,0,0,100,100,1,0,3,18,0,8,95,215,320,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -288,8 +296,13 @@ def main() -> int:
     parser.add_argument("--font", default=None, help="Override font family name.")
     parser.add_argument("--hook-text", default=None, help="Optional 0-3s hook banner text.")
     parser.add_argument("--hook-duration", type=float, default=3.2, help="Hook banner duration (seconds).")
-    parser.add_argument("--max-words", type=int, default=4, help="Max words per caption chunk.")
-    parser.add_argument("--margin-v", type=int, default=480, help="Vertical bottom margin for 9:16 safe zone.")
+    parser.add_argument("--max-words", type=int, default=3, help="Max words per caption chunk (default: 3).")
+    parser.add_argument(
+        "--margin-v",
+        type=int,
+        default=665,
+        help="Vertical bottom margin for safe-zone caption placement (default: 665 -> y≈1200 center).",
+    )
     args = parser.parse_args()
 
     payload = json.loads(Path(args.words).read_text(encoding="utf-8"))

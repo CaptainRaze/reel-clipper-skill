@@ -112,7 +112,11 @@ Combine `cold_open_teaser` or `direct_hook` **with** `hook_banner` for maximum w
 
 ### Step 6 — Prepare Real-Time Captions (Language Polishing & Transliteration)
 
-Read [caption-styles-and-languages.md](./references/caption-styles-and-languages.md).
+Read [caption-styles-and-languages.md](./references/caption-styles-and-languages.md) and [safe-zone-blueprint.md](./references/safe-zone-blueprint.md).
+
+All elements follow the strict **9:16 safe-zone layout** (`1080×1920`):
+- **Top (`y: 0–290`) & Bottom (`y: 1630–1920`) & Right (`x: 865–1080`)**: kept completely empty (danger zones).
+- **Text Hook (`y: 310–510`)**, **Eyeline (`y: 690–795`)**, **Captions (`y: 1125–1275`, NOT top/bottom!)**, **Images/B-roll (`y: 1295–1610`)**.
 
 For each chosen clip, run [prepare_clip_words.py](./scripts/prepare_clip_words.py) so timestamps are accurately sliced and shifted for any prepended `hook_teaser`:
 
@@ -146,9 +150,9 @@ python <skill_dir>/scripts/render_reel.py \
 
 This script:
 - Uses **fast input-level seeking** (`-ss`/`-t` before `-i`) instead of decoding from `0:00`
-- Generates strictly non-overlapping animated word-by-word `.ass` captions (+ `.srt` sidecar) inside Instagram Reels / YouTube Shorts / TikTok safe zones
+- Generates strictly non-overlapping animated word-by-word `.ass` captions (+ `.srt` sidecar) locked to the **safe-zone blueprint** (`y: 1125–1275`, `MarginR=215` clear of buttons, hook banner in `y: 310–510`, optional `overlay_image` in `y: 1295–1610`)
 - Prepends any `hook_teaser` with a crisp white-flash transition and synced audio
-- Reframes to `1080×1920` (9:16) using fast `smart-crop` (7-frame OpenCV speaker centering), `center-crop`, or downscaled `blur-pad` (`gblur`, ~15× faster than full-HD blur)
+- Reframes to `1080×1920` (9:16) aligning speaker **eyeline near `y≈38.5%` (`740px`)** using fast `smart-crop` (7-frame OpenCV face/eye centering), `center-crop`, or downscaled `blur-pad` (16:9 frame positioned at `y=530` with hook above & captions cleanly below!)
 - Polishes audio with zero-buffer dynamics (`acompressor` + `alimiter`) for smooth playback with no audio drift
 - Auto-detects a working hardware H.264 encoder (`nvenc`, `videotoolbox`, `qsv`, `amf`) and falls back to `libx264 -preset veryfast -crf 21`
 - Enforces smooth constant frame rate (`30fps` CFR, `-profile:v high -level 4.1 -g 60`, `yuv420p`, `+faststart`, `-shortest`)

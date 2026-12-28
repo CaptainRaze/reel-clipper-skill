@@ -4,7 +4,7 @@ Turn any long-form video link (YouTube, podcasts, X/Twitter, Vimeo, or local `.m
 
 - **AI Best-Moment Detection** — scores segments out of 100 using transcript storytelling cues + YouTube "Most Replayed" heatmap peaks.
 - **First-3-Second Hooks** — every reel grabs attention from `0:00–0:03` using direct peak opens, prepended cold-open teasers with a crisp flash transition, and bold top hook banners.
-- **Real-Time Word-by-Word Captions** — animated pop-in karaoke subtitles rendered inside 9:16 mobile safe zones in **English, Hinglish (Romanized Hindi + English), Hindi, Spanish, Arabic, or any language** you pick.
+- **Real-Time Word-by-Word Captions** — animated pop-in karaoke subtitles locked to the strict **9:16 safe-zone blueprint** (hook in `y: 310–510`, eyeline at `~38.5%`, captions in `y: 1125–1275`, images slot in `y: 1295–1610`, clear of top/bottom/right-button danger zones) in **English, Hinglish (Romanized Hindi + English), Hindi, Spanish, Arabic, or any language** you pick.
 - **Smart Auto-Reframing** — OpenCV speaker face-centering (`smart-crop`), `center-crop`, or blurred vertical fill (`blur-pad`).
 - **Fast & Smooth Zero-Lag Rendering** — single-pass `yt-dlp` download (prefers ≤30fps H.264), fast `faster-whisper` (`auto` model + 16kHz WAV + `beam_size=1`), input-level `-ss` seeking, auto hardware H.264 encoding (`nvenc`/`videotoolbox`/`qsv`/`amf` with `libx264 veryfast` fallback), downscaled `blur-pad`, and strict 30fps CFR (`High@L4.1`, `yuv420p`, `+faststart`).
 - **Creator-Ready Output** — `1080×1920` H.264/AAC MP4 + `.ass` + `.srt` + ready-to-post caption & hashtags.
@@ -82,6 +82,7 @@ reel-clipper-skill/
     └── reel-clipper/
         ├── SKILL.md                                # Main AI workflow runbook
         ├── references/
+        │   ├── safe-zone-blueprint.md              # Exact 1080×1920 safe-zone pixel layout
         │   ├── hook-and-viral-scoring.md           # 100-pt rubric & 3s hook strategies
         │   ├── caption-styles-and-languages.md     # ASS styles, safe zones & Hinglish rules
         │   └── setup-and-troubleshooting.md        # OS install & error fixes
