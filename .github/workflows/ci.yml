@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compile-check all Python scripts
+        run: python -m compileall -q skills/reel-clipper/scripts
+
+      - name: Validate JSON manifests and sample clip plans
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+
+          json_files = [
+              Path("plugin.json"),
+              Path("examples/sample_clip_plan.json"),
+              Path("skills/reel-clipper/resources/sample_clip_plan.json"),
+          ]
+          for path in json_files:
+              assert path.is_file(), f"Missing {path}"
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert data, f"Empty JSON in {path}"
+              print(f"OK: {path}")
+
+          for required in [
+              Path("INSTALL.md"),
+              Path("README.md"),
+              Path("LICENSE"),
+              Path("skills/reel-clipper/SKILL.md"),
+          ]:
+              assert required.is_file(), f"Missing {required}"
+              print(f"OK: {required}")
+          EOF
+
+      - name: Verify installer script syntax
+        run: bash -n install.sh
