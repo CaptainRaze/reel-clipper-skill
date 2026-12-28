@@ -91,8 +91,10 @@ def _download_url(
     max_height: int,
     sub_langs: str,
     cookies_browser: str | None,
-) -> Path:
+) -> tuple[Path, dict[str, Any]]:
+    # Prefer <=30fps H.264 MP4 to avoid bloated 60fps/AV1 downloads that slow down decoding & rendering.
     fmt = (
+        f"bestvideo[height<={max_height}][fps<=30][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
         f"bestvideo[height<={max_height}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
         f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
         f"best[height<={max_height}][ext=mp4]/best[height<={max_height}]/best"
@@ -100,6 +102,8 @@ def _download_url(
     output_template = str(out_dir / "source.%(ext)s")
     cmd = _yt_dlp_cmd() + [
         "--no-playlist",
+        "--no-warnings",
+        "--write-info-json",
         "--merge-output-format",
         "mp4",
         "-f",
@@ -123,6 +127,8 @@ def _download_url(
         # retry video-only so the clipping pipeline can still transcribe locally with Whisper.
         retry_cmd = _yt_dlp_cmd() + [
             "--no-playlist",
+            "--no-warnings",
+            "--write-info-json",
             "--merge-output-format",
             "mp4",
             "-f",
@@ -137,15 +143,23 @@ def _download_url(
         if retry_proc.returncode != 0:
             raise RuntimeError(f"yt-dlp download failed with exit code {retry_proc.returncode}")
 
+    raw_meta: dict[str, Any] = {}
+    info_json = out_dir / "source.info.json"
+    if info_json.is_file():
+        try:
+            raw_meta = json.loads(info_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw_meta = {}
+
     preferred = out_dir / "source.mp4"
     if preferred.exists():
-        return preferred
+        return preferred, raw_meta
     candidates = sorted(
         p for p in out_dir.glob("source.*") if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
     )
     if not candidates:
         raise FileNotFoundError(f"No downloaded video file found in {out_dir}")
-    return candidates[0]
+    return candidates[0], raw_meta
 
 
 def _top_heatmap_peaks(raw_heatmap: Any, top_n: int = 8) -> list[dict[str, float]]:
@@ -192,10 +206,12 @@ def main() -> int:
     target = args.url.strip()
 
     if _is_url(target):
-        raw_meta = _fetch_metadata_url(target, args.cookies_from_browser)
         video_path: Path | None = None
-        if not args.skip_download:
-            video_path = _download_url(
+        if args.skip_download:
+            raw_meta = _fetch_metadata_url(target, args.cookies_from_browser)
+        else:
+            # Single yt-dlp pass fetches video + subtitles + info.json (cuts startup time ~2x).
+            video_path, raw_meta = _download_url(
                 target, out_dir, args.max_height, args.sub_langs, args.cookies_from_browser
             )
         subtitle_files = sorted(str(p) for p in out_dir.glob("source*.vtt"))

@@ -22,7 +22,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "shadow": 3,
         "border_style": 1,
         "uppercase": True,
-        "pop_scale": 116,
+        "pop_scale": 112,
     },
     "neon": {
         "primary": "&H00F2F2F2&",
@@ -35,7 +35,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "shadow": 4,
         "border_style": 1,
         "uppercase": True,
-        "pop_scale": 114,
+        "pop_scale": 110,
     },
     "minimal": {
         "primary": "&H00FFFFFF&",
@@ -239,21 +239,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     emph_col = style["emphasis"]
     base_col = style["primary"]
 
+    prev_end = 0.0
     for chunk_idx, chunk in enumerate(chunks, start=1):
-        chunk_start = chunk[0]["start"]
-        chunk_end = chunk[-1]["end"]
+        chunk_start = max(chunk[0]["start"], prev_end)
+        chunk_end = max(chunk_start + 0.08, chunk[-1]["end"])
         plain_chunk = " ".join(w["word"].upper() if use_upper else w["word"] for w in chunk)
         srt_entries.append(
             f"{chunk_idx}\n{_format_srt_time(chunk_start)} --> {_format_srt_time(chunk_end)}\n{plain_chunk}\n"
         )
 
-        # Emit one real-time highlight frame per spoken word inside this chunk.
+        # Emit strictly non-overlapping real-time highlight frames to prevent libass flicker/lag.
         for active_idx, word in enumerate(chunk):
-            w_start = word["start"]
+            w_start = max(word["start"], prev_end)
             if active_idx + 1 < len(chunk):
-                w_end = max(w_start + 0.05, chunk[active_idx + 1]["start"])
+                next_start = max(w_start + 0.05, chunk[active_idx + 1]["start"])
+                w_end = next_start
             else:
                 w_end = max(w_start + 0.08, word["end"])
+            prev_end = w_end
 
             rendered_parts: list[str] = []
             for j, sibling in enumerate(chunk):
@@ -261,7 +264,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if j == active_idx:
                     col = emph_col if sibling["highlight"] else active_col
                     rendered_parts.append(
-                        rf"{{\c{col}\fscx{pop}\fscy{pop}\t(0,90,\fscx100\fscy100)}}{token}{{\rCaption}}"
+                        rf"{{\c{col}\fscx{pop}\fscy{pop}\t(0,75,\fscx100\fscy100)}}{token}{{\rCaption}}"
                     )
                 elif sibling["highlight"] and j < active_idx:
                     rendered_parts.append(rf"{{\c{emph_col}}}{token}{{\c{base_col}}}")

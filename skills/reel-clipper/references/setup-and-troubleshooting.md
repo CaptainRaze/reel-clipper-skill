@@ -38,9 +38,14 @@ Your FFmpeg build lacks `libass`. Install a full build:
 - Linux: install `libass9` / `ffmpeg` full package.
 
 ### Whisper is slow on CPU
-- Use `--model tiny` or `--model base` for quick drafts (`--model small` is the best default balance).
+- The default `--model auto` automatically uses `base` on CPU (and `small` on CUDA) with `beam_size=1` and extracted 16kHz mono WAV audio.
+- For even faster drafts, use `--model tiny`, or pass `--prefer-subs` to reuse YouTube auto-captions in ~1 second.
 - If you have an NVIDIA GPU, `faster-whisper` automatically detects CUDA and uses `float16`.
-- Or pass `--fallback-sub source.en.vtt` to reuse YouTube auto-captions with zero Whisper time.
+
+### Rendered video is slow to generate or lags during playback
+- `render_reel.py` automatically probes hardware H.264 encoders (`h264_nvenc`, `h264_videotoolbox`, `h264_qsv`, `h264_amf`) and falls back to `libx264 -preset veryfast -crf 21` with strict 30fps CFR, `-profile:v high -level 4.1`, `-g 60`, and `+faststart`.
+- For ultra-fast CPU test renders, pass `--preset superfast` or `--preset ultrafast`.
+- If a hardware encoder causes issues with a driver update, force CPU encoding with `--encoder cpu`.
 
 ### Hindi/Arabic captions show empty boxes (tofu)
 Install the matching Noto font:

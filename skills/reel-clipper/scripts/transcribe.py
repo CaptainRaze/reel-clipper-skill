@@ -13,8 +13,12 @@ import argparse
 import html
 import importlib.util
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +38,38 @@ def _detect_device() -> tuple[str, str]:
     return "cpu", "int8"
 
 
+def _extract_audio_wav(media_path: Path, tmp_dir: Path) -> Path:
+    """Extract lightweight 16kHz mono PCM WAV so Whisper doesn't decode 1080p video frames."""
+    if not shutil.which("ffmpeg") or media_path.suffix.lower() in (".wav", ".mp3", ".m4a", ".flac", ".ogg"):
+        return media_path
+    wav_path = tmp_dir / "audio_16k.wav"
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(media_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(wav_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0 and wav_path.is_file() and wav_path.stat().st_size > 0:
+        return wav_path
+    return media_path
+
+
 def _transcribe_faster_whisper(
     media_path: Path,
     model_size: str,
@@ -41,6 +77,7 @@ def _transcribe_faster_whisper(
     task: str,
     device_arg: str,
     initial_prompt: str | None = None,
+    beam_size: int = 1,
 ) -> dict[str, Any]:
     from faster_whisper import WhisperModel  # type: ignore
 
@@ -50,47 +87,63 @@ def _transcribe_faster_whisper(
         device = device_arg
         compute_type = "float16" if device == "cuda" else "int8"
 
-    model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    lang = None if not language or language in ("auto", "hinglish") else language
-    segments_iter, info = model.transcribe(
-        str(media_path),
-        language=lang,
-        task=task,
-        initial_prompt=initial_prompt,
-        word_timestamps=True,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 400},
-    )
+    resolved_model = model_size
+    if model_size == "auto":
+        resolved_model = "small" if device == "cuda" else "base"
 
-    segments: list[dict[str, Any]] = []
-    words: list[dict[str, Any]] = []
-    for idx, seg in enumerate(segments_iter):
-        seg_words: list[dict[str, Any]] = []
-        for w in seg.words or []:
-            text = (w.word or "").strip()
-            if not text:
-                continue
-            item = {
-                "word": text,
-                "start": round(float(w.start), 3),
-                "end": round(max(float(w.end), float(w.start) + 0.05), 3),
-                "probability": round(float(getattr(w, "probability", 1.0)), 3),
-            }
-            seg_words.append(item)
-            words.append(item)
-        segments.append(
-            {
-                "id": idx,
-                "start": round(float(seg.start), 3),
-                "end": round(float(seg.end), 3),
-                "text": (seg.text or "").strip(),
-                "words": seg_words,
-            }
+    cpu_threads = max(1, (os.cpu_count() or 4) - 1)
+    model = WhisperModel(
+        resolved_model,
+        device=device,
+        compute_type=compute_type,
+        cpu_threads=cpu_threads,
+    )
+    lang = None if not language or language in ("auto", "hinglish") else language
+    with tempfile.TemporaryDirectory(prefix="reel_asr_") as tmp_str:
+        audio_input = _extract_audio_wav(media_path, Path(tmp_str))
+        segments_iter, info = model.transcribe(
+            str(audio_input),
+            language=lang,
+            task=task,
+            initial_prompt=initial_prompt,
+            beam_size=beam_size,
+            best_of=beam_size,
+            word_timestamps=True,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 400},
         )
+
+        segments: list[dict[str, Any]] = []
+        words: list[dict[str, Any]] = []
+        for idx, seg in enumerate(segments_iter):
+            seg_words: list[dict[str, Any]] = []
+            for w in seg.words or []:
+                text = (w.word or "").strip()
+                if not text:
+                    continue
+                item = {
+                    "word": text,
+                    "start": round(float(w.start), 3),
+                    "end": round(max(float(w.end), float(w.start) + 0.05), 3),
+                    "probability": round(float(getattr(w, "probability", 1.0)), 3),
+                }
+                seg_words.append(item)
+                words.append(item)
+            segments.append(
+                {
+                    "id": idx,
+                    "start": round(float(seg.start), 3),
+                    "end": round(float(seg.end), 3),
+                    "text": (seg.text or "").strip(),
+                    "words": seg_words,
+                }
+            )
 
     return {
         "backend": "faster-whisper",
-        "model": model_size,
+        "model": resolved_model,
+        "device": device,
+        "beam_size": beam_size,
         "detected_language": getattr(info, "language", lang or "unknown"),
         "language_probability": round(float(getattr(info, "language_probability", 0.0)), 3),
         "task": task,
@@ -255,7 +308,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Generate word-level timestamped transcript JSON.")
     parser.add_argument("--input", required=True, help="Path to source video/audio file.")
     parser.add_argument("--out", required=True, help="Output transcript JSON path.")
-    parser.add_argument("--model", default="small", help="Whisper model size: tiny/base/small/medium/large-v3.")
+    parser.add_argument(
+        "--model",
+        default="auto",
+        help="Whisper model size: auto (base on CPU, small on CUDA), tiny, base, small, medium, large-v3.",
+    )
+    parser.add_argument(
+        "--beam-size",
+        type=int,
+        default=1,
+        help="Whisper beam size (default: 1 for fast transcription; use 5 for max accuracy).",
+    )
+    parser.add_argument(
+        "--prefer-subs",
+        action="store_true",
+        help="Use existing downloaded VTT/SRT subtitles immediately when present (fastest).",
+    )
     parser.add_argument(
         "--language",
         default="auto",
@@ -300,31 +368,41 @@ def main() -> int:
     if not initial_prompt and args.language == "hinglish":
         initial_prompt = "यह हिंदी और English mixed वीडियो है, जिसमें Hinglish बोला जा रहा है।"
 
-    if _has_module("faster_whisper"):
+    sibling_subs = sorted(media_path.parent.glob("*.vtt")) + sorted(media_path.parent.glob("*.srt"))
+    if args.prefer_subs and args.fallback_sub and Path(args.fallback_sub).is_file():
+        data = _parse_vtt_or_srt(Path(args.fallback_sub))
+    elif args.prefer_subs and sibling_subs:
+        data = _parse_vtt_or_srt(sibling_subs[0])
+    elif _has_module("faster_whisper"):
         data = _transcribe_faster_whisper(
-            media_path, args.model, whisper_lang, args.task, args.device, initial_prompt=initial_prompt
+            media_path,
+            args.model,
+            whisper_lang,
+            args.task,
+            args.device,
+            initial_prompt=initial_prompt,
+            beam_size=args.beam_size,
         )
     elif _has_module("whisper"):
-        data = _transcribe_openai_whisper(media_path, args.model, whisper_lang, args.task)
+        openai_model = "base" if args.model == "auto" else args.model
+        data = _transcribe_openai_whisper(media_path, openai_model, whisper_lang, args.task)
     elif args.fallback_sub and Path(args.fallback_sub).is_file():
         data = _parse_vtt_or_srt(Path(args.fallback_sub))
+    elif sibling_subs:
+        data = _parse_vtt_or_srt(sibling_subs[0])
     else:
-        sibling_subs = sorted(media_path.parent.glob("*.vtt")) + sorted(media_path.parent.glob("*.srt"))
-        if sibling_subs:
-            data = _parse_vtt_or_srt(sibling_subs[0])
-        else:
-            print(
-                json.dumps(
-                    {
-                        "error": (
-                            "No speech-to-text backend found. Install faster-whisper "
-                            "(pip install faster-whisper) or pass --fallback-sub <file.vtt>."
-                        )
-                    }
-                ),
-                file=sys.stderr,
-            )
-            return 1
+        print(
+            json.dumps(
+                {
+                    "error": (
+                        "No speech-to-text backend found. Install faster-whisper "
+                        "(pip install faster-whisper) or pass --fallback-sub <file.vtt>."
+                    )
+                }
+            ),
+            file=sys.stderr,
+        )
+        return 1
 
     out_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(

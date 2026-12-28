@@ -83,12 +83,12 @@ Run [transcribe.py](./scripts/transcribe.py) using the user's chosen language:
 python <skill_dir>/scripts/transcribe.py \
   --input "./reel_work/<video_slug>/source.mp4" \
   --out "./reel_work/<video_slug>/transcript.json" \
-  --model small \
+  --model auto \
   --language "<lang>" \
   --task "<transcribe|translate>"
 ```
 
-Verify `transcript.json` has non-empty `segments` and `words`. Use `--model medium` or `large-v3` on GPU machines for maximum accuracy on Hindi/code-switched speech.
+Verify `transcript.json` has non-empty `segments` and `words`. `--model auto` picks `base` on CPU (fast!) and `small` on CUDA GPU with `beam_size=1` and extracted 16kHz mono WAV audio. Add `--prefer-subs` to reuse downloaded YouTube captions instantly for quick drafts, or `--model medium --beam-size 5` on GPU for maximum accuracy on Hindi/code-switched speech.
 
 ### Step 5 — Select Best Moments & Engineer First-3-Second Hooks
 
@@ -145,12 +145,16 @@ python <skill_dir>/scripts/render_reel.py \
 ```
 
 This script:
-- Generates animated word-by-word `.ass` captions (+ `.srt` sidecar) respecting Instagram Reels / YouTube Shorts / TikTok safe zones
+- Uses **fast input-level seeking** (`-ss`/`-t` before `-i`) instead of decoding from `0:00`
+- Generates strictly non-overlapping animated word-by-word `.ass` captions (+ `.srt` sidecar) inside Instagram Reels / YouTube Shorts / TikTok safe zones
 - Prepends any `hook_teaser` with a crisp white-flash transition and synced audio
-- Reframes to `1080×1920` (9:16) using `smart-crop` (OpenCV face centering), `center-crop`, or `blur-pad`
-- Normalizes audio loudness to `-14 LUFS`
-- Encodes universally compatible H.264 `yuv420p` + AAC 192kbps (`+faststart`)
-- Writes `reels_summary.json` with verified dimensions, durations, and file sizes
+- Reframes to `1080×1920` (9:16) using fast `smart-crop` (7-frame OpenCV speaker centering), `center-crop`, or downscaled `blur-pad` (`gblur`, ~15× faster than full-HD blur)
+- Polishes audio with zero-buffer dynamics (`acompressor` + `alimiter`) for smooth playback with no audio drift
+- Auto-detects a working hardware H.264 encoder (`nvenc`, `videotoolbox`, `qsv`, `amf`) and falls back to `libx264 -preset veryfast -crf 21`
+- Enforces smooth constant frame rate (`30fps` CFR, `-profile:v high -level 4.1 -g 60`, `yuv420p`, `+faststart`, `-shortest`)
+- Writes `reels_summary.json` with verified dimensions, durations, `render_seconds`, `encoder`, and file sizes
+
+*(Optional speed/quality overrides: `--encoder cpu`, `--preset ultrafast|superfast|veryfast|fast|medium`, `--crf 18..26`.)*
 
 ### Step 8 — Validate & Deliver
 

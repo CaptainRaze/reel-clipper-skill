@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render 9:16 vertical Reels/Shorts with first-3s hook teaser, smart crop, and burned-in captions."""
+"""Render smooth, zero-lag 9:16 vertical Reels/Shorts with first-3s hooks and real-time captions."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from generate_ass import build_ass_and_srt  # noqa: E402
 
 TARGET_W = 1080
 TARGET_H = 1920
+TARGET_FPS = 30
 
 
 def _slugify(text: str) -> str:
@@ -70,8 +72,87 @@ def _escape_ass_path(path: Path) -> str:
     return posix
 
 
+def _probe_hw_encoder(encoder: str) -> bool:
+    """Run a tiny 0.1s test encode to confirm a hardware H.264 encoder truly works on this host."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x256:r=30:d=0.1",
+                "-c:v",
+                encoder,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _choose_video_encoder(preference: str, preset: str, crf: int) -> tuple[str, list[str]]:
+    """Select the fastest reliable H.264 encoder with smooth hardware-friendly output flags."""
+    common = [
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        str(TARGET_FPS * 2),
+    ]
+    candidates = (
+        ["h264_nvenc", "h264_videotoolbox", "h264_qsv", "h264_amf"]
+        if preference == "auto"
+        else []
+    )
+
+    if preference not in ("auto", "cpu"):
+        candidates = [preference]
+
+    for enc in candidates:
+        if _probe_hw_encoder(enc):
+            if enc == "h264_nvenc":
+                return enc, ["-c:v", enc, "-preset", "p4", "-rc", "vbr", "-cq", str(crf), "-profile:v", "high", *common]
+            if enc == "h264_videotoolbox":
+                return enc, ["-c:v", enc, "-q:v", "65", "-profile:v", "high", *common]
+            if enc == "h264_qsv":
+                return enc, ["-c:v", enc, "-global_quality", str(crf), "-preset", "veryfast", "-profile:v", "high", *common]
+            if enc == "h264_amf":
+                return enc, ["-c:v", enc, "-quality", "speed", "-rc", "cqp", "-qp_i", str(crf), "-qp_p", str(crf), *common]
+
+    # Universal ultra-compatible software fallback: fast encode + zero-lag playback.
+    return "libx264", [
+        "-c:v",
+        "libx264",
+        "-preset",
+        preset,
+        "-crf",
+        str(crf),
+        "-profile:v",
+        "high",
+        "-level",
+        "4.1",
+        "-keyint_min",
+        str(TARGET_FPS),
+        "-sc_threshold",
+        "0",
+        "-bf",
+        "2",
+        *common,
+    ]
+
+
 def _detect_face_center_x(video_path: Path, start: float, end: float, src_w: int) -> int | None:
-    """Sample frames in [start, end] and return median speaker face X center, or None."""
+    """Quickly sample up to 7 frames in [start, end] at 320px width for median speaker X center."""
     if importlib.util.find_spec("cv2") is None:
         return None
     try:
@@ -85,20 +166,20 @@ def _detect_face_center_x(video_path: Path, start: float, end: float, src_w: int
         cascade = cv2.CascadeClassifier(cascade_path)
 
         duration = max(0.5, end - start)
-        sample_count = min(20, max(5, int(duration * 1.0)))
+        sample_count = min(7, max(3, int(duration / 6.0) + 2))
         step = duration / sample_count
         centers: list[float] = []
 
         for i in range(sample_count):
-            ts = start + i * step
+            ts = start + (i + 0.5) * step
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(ts * fps))
             ok, frame = cap.read()
             if not ok or frame is None:
                 continue
-            scale = 640.0 / max(frame.shape[1], 1)
-            small = cv2.resize(frame, (640, max(1, int(frame.shape[0] * scale))))
+            scale = 320.0 / max(frame.shape[1], 1)
+            small = cv2.resize(frame, (320, max(1, int(frame.shape[0] * scale))))
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-            faces = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(36, 36))
+            faces = cascade.detectMultiScale(gray, scaleFactor=1.2, minNeighbors=4, minSize=(22, 22))
             if len(faces) == 0:
                 continue
             largest = max(faces, key=lambda f: f[2] * f[3])
@@ -122,11 +203,13 @@ def _build_reframe_filter(
     focus_x: int | None,
 ) -> str:
     if mode == "blur-pad":
+        # Downscale background to 270x480 before blurring: visually identical, ~15x faster than full-HD boxblur.
         return (
             f"split=2[bg][fg];"
-            f"[bg]scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=increase,"
-            f"crop={TARGET_W}:{TARGET_H},boxblur=24:4,eq=brightness=-0.12[bgb];"
-            f"[fg]scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=decrease[fgs];"
+            f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop=270:480,gblur=sigma=8,eq=brightness=-0.12,"
+            f"scale={TARGET_W}:{TARGET_H}:flags=fast_bilinear[bgb];"
+            f"[fg]scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=decrease:flags=bicubic[fgs];"
             f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1"
         )
 
@@ -149,7 +232,7 @@ def _build_reframe_filter(
         crop_x = 0
         crop_y = (src_h - crop_h) // 2
 
-    return f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={TARGET_W}:{TARGET_H}:flags=lanczos,setsar=1"
+    return f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={TARGET_W}:{TARGET_H}:flags=bicubic,setsar=1"
 
 
 def _render_single_reel(
@@ -162,12 +245,16 @@ def _render_single_reel(
     default_style: str,
     default_reframe: str,
     font_override: str | None,
+    encoder_name: str,
+    encoder_args: list[str],
 ) -> dict[str, Any]:
+    t0 = time.monotonic()
     clip_id = str(clip.get("id") or "reel")
     slug = _slugify(str(clip.get("slug") or clip.get("title") or clip_id))
-    start = float(clip["start"])
+    start = max(0.0, float(clip["start"]))
     end = float(clip["end"])
-    if end <= start:
+    main_dur = end - start
+    if main_dur <= 0.2:
         raise ValueError(f"Clip {clip_id}: end ({end}) must be greater than start ({start})")
 
     style_name = str(clip.get("caption_style") or default_style)
@@ -200,45 +287,51 @@ def _render_single_reel(
     escaped_ass = _escape_ass_path(ass_path)
     reframe_expr = _build_reframe_filter(src_w, src_h, reframe_mode, focus_x)
 
+    # Fast input-level seeking (-ss / -t before -i) skips decoding the video from 0:00!
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "0"]
     filter_parts: list[str] = []
+
     if hook_teaser and isinstance(hook_teaser, dict):
-        h_start = float(hook_teaser["start"])
+        h_start = max(0.0, float(hook_teaser["start"]))
         h_end = float(hook_teaser["end"])
         h_dur = max(0.2, h_end - h_start)
-        flash_expr = f",fade=t=out:st={max(0.0, h_dur - 0.10):.3f}:d=0.10:color=white" if flash else ""
-        fade_in_main = ",fade=t=in:st=0:d=0.10:color=white" if flash else ""
+        cmd += [
+            "-ss", f"{h_start:.3f}", "-t", f"{h_dur:.3f}", "-i", str(source_video),
+            "-ss", f"{start:.3f}", "-t", f"{main_dur:.3f}", "-i", str(source_video),
+        ]
+        flash_out = f",fade=t=out:st={max(0.0, h_dur - 0.10):.3f}:d=0.10:color=white" if flash else ""
+        flash_in = ",fade=t=in:st=0:d=0.10:color=white" if flash else ""
         filter_parts.append(
-            f"[0:v]trim=start={h_start:.3f}:end={h_end:.3f},setpts=PTS-STARTPTS{flash_expr}[hv]"
+            f"[0:v]fps={TARGET_FPS},setpts=PTS-STARTPTS,settb=AVTB,setsar=1{flash_out}[hv]"
         )
         filter_parts.append(
-            f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS{fade_in_main}[mv]"
+            f"[1:v]fps={TARGET_FPS},setpts=PTS-STARTPTS,settb=AVTB,setsar=1{flash_in}[mv]"
         )
         if has_audio:
-            filter_parts.append(
-                f"[0:a]atrim=start={h_start:.3f}:end={h_end:.3f},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0[ha]"
-            )
-            filter_parts.append(
-                f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0[ma]"
-            )
+            filter_parts.append("[0:a]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[ha]")
+            filter_parts.append("[1:a]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[ma]")
             filter_parts.append("[hv][ha][mv][ma]concat=n=2:v=1:a=1[cv][ca]")
         else:
             filter_parts.append("[hv][mv]concat=n=2:v=1:a=0[cv]")
         v_in = "[cv]"
         a_in = "[ca]"
     else:
-        filter_parts.append(f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[cv]")
+        cmd += ["-ss", f"{start:.3f}", "-t", f"{main_dur:.3f}", "-i", str(source_video)]
+        filter_parts.append(f"[0:v]fps={TARGET_FPS},setpts=PTS-STARTPTS,setsar=1[cv]")
         if has_audio:
-            filter_parts.append(f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[ca]")
+            filter_parts.append("[0:a]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[ca]")
         v_in = "[cv]"
         a_in = "[ca]"
 
     filter_parts.append(f"{v_in}{reframe_expr}[vr]")
-
     filter_parts.append(f"[vr]ass='{escaped_ass}',format=yuv420p[vout]")
 
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source_video)]
     if has_audio:
-        filter_parts.append(f"{a_in}aresample=48000,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        # Fast, zero-buffer dynamics polish (replaces slow buffering loudnorm filter).
+        filter_parts.append(
+            f"{a_in}acompressor=threshold=-18dB:ratio=3:attack=5:release=50:makeup=2,"
+            f"alimiter=limit=0.92:attack=5:release=50[aout]"
+        )
         cmd += [
             "-filter_complex",
             ";".join(filter_parts),
@@ -250,21 +343,19 @@ def _render_single_reel(
             "aac",
             "-b:a",
             "192k",
+            "-ac",
+            "2",
             "-ar",
             "48000",
+            "-shortest",
         ]
     else:
         cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[vout]"]
 
     cmd += [
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "20",
+        *encoder_args,
         "-r",
-        "30",
+        str(TARGET_FPS),
         "-movflags",
         "+faststart",
         str(out_mp4),
@@ -276,6 +367,7 @@ def _render_single_reel(
 
     out_probe = _ffprobe_stream(out_mp4)
     out_w, out_h, out_dur, out_has_audio = _video_dimensions(out_probe)
+    render_secs = round(time.monotonic() - t0, 2)
     return {
         "id": clip_id,
         "title": clip.get("title") or slug,
@@ -285,6 +377,8 @@ def _render_single_reel(
         "width": out_w,
         "height": out_h,
         "duration": round(out_dur, 2),
+        "render_seconds": render_secs,
+        "encoder": encoder_name,
         "has_audio": out_has_audio,
         "file_size_mb": round(out_mp4.stat().st_size / (1024 * 1024), 2),
         "viral_score": clip.get("viral_score"),
@@ -297,11 +391,24 @@ def _render_single_reel(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Render 9:16 vertical reels from a clip plan JSON.")
+    parser = argparse.ArgumentParser(description="Render smooth 9:16 vertical reels from a clip plan JSON.")
     parser.add_argument("--plan", required=True, help="Path to clip_plan.json.")
     parser.add_argument("--input", default=None, help="Override source_video path from plan JSON.")
     parser.add_argument("--out", required=True, help="Directory to save rendered 9:16 reels.")
     parser.add_argument("--font", default=None, help="Override caption font family.")
+    parser.add_argument(
+        "--encoder",
+        default="auto",
+        choices=("auto", "cpu", "libx264", "h264_nvenc", "h264_videotoolbox", "h264_qsv", "h264_amf"),
+        help="Video encoder selection (default: auto-detect GPU encoder with libx264 fallback).",
+    )
+    parser.add_argument(
+        "--preset",
+        default="veryfast",
+        choices=("ultrafast", "superfast", "veryfast", "faster", "fast", "medium"),
+        help="x264 speed preset when using CPU encoding (default: veryfast).",
+    )
+    parser.add_argument("--crf", type=int, default=21, help="Quality target (lower = better, default: 21).")
     args = parser.parse_args()
 
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -334,6 +441,8 @@ def main() -> int:
         print(json.dumps({"error": "No clips defined in plan JSON."}), file=sys.stderr)
         return 1
 
+    encoder_name, encoder_args = _choose_video_encoder(args.encoder, args.preset, args.crf)
+
     results: list[dict[str, Any]] = []
     for clip in clips:
         results.append(
@@ -347,6 +456,8 @@ def main() -> int:
                 default_style=default_style,
                 default_reframe=default_reframe,
                 font_override=args.font,
+                encoder_name=encoder_name,
+                encoder_args=encoder_args,
             )
         )
 
@@ -354,6 +465,7 @@ def main() -> int:
         "ok": True,
         "source_video": str(source_video),
         "caption_language": plan.get("caption_language", "auto"),
+        "encoder": encoder_name,
         "reels_count": len(results),
         "reels": results,
     }
