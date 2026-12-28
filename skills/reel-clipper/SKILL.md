@@ -3,7 +3,7 @@ name: reel-clipper
 description: >-
   Use this skill whenever the user wants to clip a long-form video (URL or local file)
   into viral 9:16 vertical Reels, YouTube Shorts, or TikToks — including prompts like
-  "/skill use this skill to clip this video into reels Video link \"<url>\"",
+  "/reel-clipper use this skill to clip this video into reels video link \"<url>\"",
   turning podcasts/YouTube videos into short clips, finding the best moments with
   a strong first-3-second hook, or adding real-time word-by-word captions in English,
   Hinglish, Hindi, or any other language.
@@ -22,7 +22,7 @@ Turn any long-form video link (or local video file) into scroll-stopping **1080�
 ### Step 1 — Ask for Caption Language FIRST (Mandatory)
 
 As soon as the user invokes this skill with a video link (for example:
-`/skill use this skill to clip this video into reels Video link "https://..."`), **pause before downloading or rendering** and ask the user what caption language they want (unless they already explicitly specified it in their prompt):
+`/reel-clipper use this skill to clip this video into reels video link "https://..."`), **pause before downloading or rendering** and ask the user what caption language they want (unless they already explicitly specified it in their prompt):
 
 - If your environment has an interactive question tool (e.g., `ask_question`), use it. Otherwise ask concisely in plain text.
 - **Required question — Caption Language:**

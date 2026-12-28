@@ -23,4 +23,4 @@ fi
 
 echo ""
 echo "Done! Try asking your AI:"
-echo '  /skill use this skill to clip this video into reels Video link "https://youtube.com/watch?v=..."'
+echo '  /reel-clipper use this skill to clip this video into reels video link "https://youtube.com/watch?v=..."'

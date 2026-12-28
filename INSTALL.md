@@ -66,6 +66,6 @@ Once `SKILL.md` is in `<TARGET_SKILL_DIR>/SKILL.md`, reply confirming:
 2. Which tools are ready (`ffmpeg`, `yt-dlp`, `faster-whisper`, `opencv`)
 3. How to use it immediately:
    ```text
-   /skill use this skill to clip this video into reels Video link "https://youtube.com/watch?v=..."
+   /reel-clipper use this skill to clip this video into reels video link "https://youtube.com/watch?v=..."
    ```
    Mention that the skill will ask for their preferred **caption language** (`English`, `Hinglish`, `Hindi`, `Other`, etc.) before clipping!

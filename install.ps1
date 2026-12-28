@@ -21,4 +21,4 @@ if ($py) {
 }
 
 Write-Host "`nDone! Try asking your AI:" -ForegroundColor Green
-Write-Host '  /skill use this skill to clip this video into reels Video link "https://youtube.com/watch?v=..."'
+Write-Host '  /reel-clipper use this skill to clip this video into reels video link "https://youtube.com/watch?v=..."'

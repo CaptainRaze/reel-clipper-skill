@@ -41,7 +41,7 @@ cd reel-clipper-skill; .\install.ps1
 Send this prompt to your AI:
 
 ```text
-/skill use this skill to clip this video into reels Video link "https://youtube.com/watch?v=YOUR_VIDEO"
+/reel-clipper use this skill to clip this video into reels video link "https://youtube.com/watch?v=YOUR_VIDEO"
 ```
 
 The AI will immediately **ask you which caption language you want**:
