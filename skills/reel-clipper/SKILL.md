@@ -1,0 +1,168 @@
+---
+name: reel-clipper
+description: >-
+  Use this skill whenever the user wants to clip a long-form video (URL or local file)
+  into viral 9:16 vertical Reels, YouTube Shorts, or TikToks — including prompts like
+  "/skill use this skill to clip this video into reels Video link \"<url>\"",
+  turning podcasts/YouTube videos into short clips, finding the best moments with
+  a strong first-3-second hook, or adding real-time word-by-word captions in English,
+  Hinglish, Hindi, or any other language.
+---
+
+# Reel Clipper (9:16 Viral Reels + 3s Hooks + Real-Time Captions)
+
+Turn any long-form video link (or local video file) into scroll-stopping **1080×1920 (9:16)** Reels/Shorts with:
+- AI-selected high-retention moments scored out of 100
+- Engineered **first-3-second hooks** (direct peak open, cold-open teaser + white flash, and/or top hook banner)
+- **Real-time word-by-word animated captions** in English, **Hinglish** (Romanized Hindi + English), Hindi, Spanish, or any language the user picks
+- Smart speaker-centered reframing (`smart-crop`, `center-crop`, or `blur-pad`) and loudness normalization (`-14 LUFS`)
+
+## Workflow (Follow Every Step in Order)
+
+### Step 1 — Ask for Caption Language FIRST (Mandatory)
+
+As soon as the user invokes this skill with a video link (for example:
+`/skill use this skill to clip this video into reels Video link "https://..."`), **pause before downloading or rendering** and ask the user what caption language they want (unless they already explicitly specified it in their prompt):
+
+- If your environment has an interactive question tool (e.g., `ask_question`), use it. Otherwise ask concisely in plain text.
+- **Required question — Caption Language:**
+  - `English` (native or translated to English)
+  - `Hinglish` (Romanized Hindi + English, e.g., *"Ye 1 galti aapke views kill kar rahi hai"*)
+  - `Hindi (Devanagari)`
+  - `Auto-detect (same as audio)`
+  - `Other` (let user type any language: Spanish, Tamil, Marathi, Arabic, French, etc.)
+- **Optional quick defaults (confirm or let user override in the same turn):**
+  - Number of reels: **Top 3** (default)
+  - Duration per reel: **30–60s** (max 90s)
+  - Caption style: **`hormozi`** (bold yellow active-word pop) | `neon` | `minimal` | `boxed`
+  - Reframing mode: **`smart-crop`** (face-centered) | `center-crop` | `blur-pad` (best for screen recordings/wide shots)
+
+Wait for the user's answer before running transcription or rendering.
+
+### Step 2 — Check Environment
+
+Run the environment checker script (locate the script relative to this `SKILL.md`):
+
+```bash
+python skills/reel-clipper/scripts/check_env.py
+```
+
+*(If installed directly into `.agents/skills/reel-clipper/`, run `python .agents/skills/reel-clipper/scripts/check_env.py` — always use the path relative to this `SKILL.md`: [check_env.py](./scripts/check_env.py).)*
+
+- If `ready` is `false`, clearly list `missing_required` and `install_hints` from the JSON output and ask permission before installing system packages or pip packages.
+- If `whisper` is missing (`missing_optional`), let the user know you can install `faster-whisper` for accurate word-level timestamps, OR fall back to downloaded YouTube VTT captions if available.
+- If `opencv` is missing, `render_reel.py` automatically falls back from `smart-crop` to `center-crop` (or you can use `blur-pad`).
+- See [setup-and-troubleshooting.md](./references/setup-and-troubleshooting.md) if any tool fails.
+
+### Step 3 — Download Video & Extract Metadata
+
+Create a dedicated working directory (e.g., `./reel_work/<video_slug>/`) and run [download_video.py](./scripts/download_video.py):
+
+```bash
+python <skill_dir>/scripts/download_video.py \
+  --url "<VIDEO_URL_OR_LOCAL_PATH>" \
+  --out "./reel_work/<video_slug>" \
+  --max-height 1080
+```
+
+Read `metadata.json` from the output directory:
+- Note `title`, `duration`, `chapters`, and especially `heatmap_peaks` (YouTube "Most Replayed" spikes — strong signals for high-retention moments!).
+- Note `subtitle_files` (VTT fallback if Whisper is unavailable).
+
+### Step 4 — Transcribe with Word-Level Timestamps
+
+Run [transcribe.py](./scripts/transcribe.py) using the user's chosen language:
+
+- **English captions from English audio:** `--language en --task transcribe`
+- **English captions from non-English audio:** `--language auto --task translate`
+- **Hinglish captions:** `--language hinglish --task transcribe` (Whisper transcribes spoken Hindi/English with exact timestamps; you will transliterate Devanagari → crisp Romanized Hinglish in Step 6!)
+- **Hindi (Devanagari):** `--language hi --task transcribe`
+- **Other language (e.g., Spanish `es`):** `--language <code> --task transcribe` (or transcribe source language and translate text in Step 6 if audio is a different language!)
+
+```bash
+python <skill_dir>/scripts/transcribe.py \
+  --input "./reel_work/<video_slug>/source.mp4" \
+  --out "./reel_work/<video_slug>/transcript.json" \
+  --model small \
+  --language "<lang>" \
+  --task "<transcribe|translate>"
+```
+
+Verify `transcript.json` has non-empty `segments` and `words`. Use `--model medium` or `large-v3` on GPU machines for maximum accuracy on Hindi/code-switched speech.
+
+### Step 5 — Select Best Moments & Engineer First-3-Second Hooks
+
+Read [hook-and-viral-scoring.md](./references/hook-and-viral-scoring.md) before picking clips.
+
+Analyze `transcript.json` + `metadata.json` (`chapters` and `heatmap_peaks`) and rank candidate moments out of **100**:
+- **Hook Power (0–30)** — strong bold claim, curiosity gap, question, surprising number, conflict, or laugh in the first 3 seconds
+- **Standalone Clarity (0–20)** — makes complete sense with zero prior context
+- **Emotional / Value Density (0–25)** — punchy insight, story payoff, transformation, or actionable takeaway
+- **Retention & Pacing (0–15)** — tight start/end, zero filler ("so basically um..."), brisk momentum
+- **Loop / Replay Potential (0–10)** — satisfying ending or seamless loop back to the hook
+
+**Non-Negotiable First-3-Second Rule:** Every selected reel MUST hook viewers between `0.0s` and `3.0s`. Choose the strongest combo:
+1. **`direct_hook`** — trim straight to the high-energy opening sentence (no intros/greetings).
+2. **`cold_open_teaser`** — pull the most shocking/clickable 2.0–3.0s payoff line from later in the clip and prepend it at `0:00–0:03` using `hook_teaser: {"start": ..., "end": ...}` with `flash_transition: true`.
+3. **`hook_banner`** — add a short, punchy 4–8 word curiosity-gap headline in `hook_text` (shown at top safe zone for `0.0–3.2s` in the user's chosen caption language!).
+
+Combine `cold_open_teaser` or `direct_hook` **with** `hook_banner` for maximum watch-through rate.
+
+*(Optional tip: if the user didn't specify preferences or wants to review before rendering long videos, show the proposed clip list with timestamps, viral scores, and hook lines before rendering.)*
+
+### Step 6 — Prepare Real-Time Captions (Language Polishing & Transliteration)
+
+Read [caption-styles-and-languages.md](./references/caption-styles-and-languages.md).
+
+For each chosen clip, run [prepare_clip_words.py](./scripts/prepare_clip_words.py) so timestamps are accurately sliced and shifted for any prepended `hook_teaser`:
+
+```bash
+python <skill_dir>/scripts/prepare_clip_words.py \
+  --transcript "./reel_work/<video_slug>/transcript.json" \
+  --start <CLIP_START> \
+  --end <CLIP_END> \
+  --hook-start <OPTIONAL_HOOK_START> \
+  --hook-end <OPTIONAL_HOOK_END> \
+  --out "./reel_work/<video_slug>/clip_01_words.json"
+```
+
+Now polish the `words` array **without changing `start`/`end` timestamps**:
+- **If user chose `Hinglish`:** Transliterate every Devanagari word into natural, readable Romanized Hindi (e.g., `"तो दोस्तों आज"` → `"Toh doston aaj"`, `"वीडियो"` → `"video"`), keeping native English words untouched. Write crisp creator-style Hinglish, NOT robotic dictionary spelling.
+- **If user chose a translation language (different from audio & not supported by Whisper's English translate):** Translate each phrase naturally while keeping word timing distributed evenly across each phrase's `[start, end]`.
+- **Clean punctuation & casing:** Fix obvious Whisper typos (names, brands, numbers like `10x`, `90%`, `$100`).
+- **Mark power words:** Set `"highlight": true` on 1–2 punch words per 4–6 words (numbers, emotional verbs, core nouns) so they pop in the accent color!
+
+Assemble `clip_plan.json` matching [sample_clip_plan.json](./resources/sample_clip_plan.json).
+
+### Step 7 — Render 9:16 Reels
+
+Run [render_reel.py](./scripts/render_reel.py):
+
+```bash
+python <skill_dir>/scripts/render_reel.py \
+  --plan "./reel_work/<video_slug>/clip_plan.json" \
+  --out "./reel_work/<video_slug>/reels"
+```
+
+This script:
+- Generates animated word-by-word `.ass` captions (+ `.srt` sidecar) respecting Instagram Reels / YouTube Shorts / TikTok safe zones
+- Prepends any `hook_teaser` with a crisp white-flash transition and synced audio
+- Reframes to `1080×1920` (9:16) using `smart-crop` (OpenCV face centering), `center-crop`, or `blur-pad`
+- Normalizes audio loudness to `-14 LUFS`
+- Encodes universally compatible H.264 `yuv420p` + AAC 192kbps (`+faststart`)
+- Writes `reels_summary.json` with verified dimensions, durations, and file sizes
+
+### Step 8 — Validate & Deliver
+
+Check `reels_summary.json` to confirm every output file:
+- Exists and `file_size_mb > 0`
+- Has `width == 1080` and `height == 1920` (true 9:16)
+- Has `has_audio == true`
+- Matches expected duration (including any prepended 2–3s hook teaser)
+
+Present the user with a concise summary table containing:
+- Reel file link (`.mp4`) + caption files (`.ass` / `.srt`)
+- Viral score & duration
+- First-3-second hook strategy + hook text
+- Ready-to-post Instagram/Shorts caption & hashtags
+- Mention that if they want a different language, caption style, crop mode, or hook tweak on any reel, you can re-render in seconds from the existing `source.mp4` and `transcript.json`.

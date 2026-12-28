@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.venv/
+.venv/
+venv/
+
+# Generated clips & temporary working files
+output/
+work/
+tmp/
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.m4a
+*.wav
+*.ass
+*.srt
+*.vtt
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

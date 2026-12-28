@@ -1,0 +1,14 @@
+{
+  "name": "reel-clipper",
+  "version": "1.0.0",
+  "description": "AI skill that turns any long-form video link into viral 9:16 Reels/Shorts with first-3-second hooks and real-time animated captions in English, Hinglish, and other languages.",
+  "author": {
+    "name": "CaptainRaze",
+    "url": "https://github.com/CaptainRaze"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CaptainRaze/reel-clipper-skill"
+  },
+  "homepage": "https://github.com/CaptainRaze/reel-clipper-skill"
+}

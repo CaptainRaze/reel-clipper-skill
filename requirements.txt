@@ -1,0 +1,9 @@
+# Video downloading & metadata extraction
+yt-dlp>=2024.10.0
+
+# Word-level speech-to-text for real-time captions
+faster-whisper>=1.0.3
+
+# Optional: smart face-tracking 9:16 auto-reframe (falls back to center-crop / blur-pad if absent)
+opencv-python-headless>=4.9.0
+numpy>=1.26.0

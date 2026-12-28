@@ -1,0 +1,40 @@
+{
+  "source_video": "work/source.mp4",
+  "caption_language": "hinglish",
+  "caption_style": "hormozi",
+  "reframe_mode": "smart-crop",
+  "clips": [
+    {
+      "id": "reel_01",
+      "slug": "biggest-creator-mistake",
+      "title": "The 1 Mistake Killing Your Views",
+      "start": 142.4,
+      "end": 188.6,
+      "viral_score": 92,
+      "score_breakdown": {
+        "hook_power": 28,
+        "standalone_clarity": 19,
+        "value_density": 23,
+        "retention_pacing": 13,
+        "loop_potential": 9
+      },
+      "hook_strategy": "cold_open_teaser+hook_banner",
+      "hook_text": "YE 1 GALTI 90% CREATORS KARTE HAIN",
+      "hook_teaser": {
+        "start": 176.2,
+        "end": 178.9
+      },
+      "flash_transition": true,
+      "social_caption": "Most creators lose 70% of viewers in the first 3 seconds. Fix this one habit today. #reels #contentcreator #growth",
+      "words": [
+        { "word": "Bhai", "start": 0.0, "end": 0.28, "highlight": false },
+        { "word": "90%", "start": 0.28, "end": 0.62, "highlight": true },
+        { "word": "creators", "start": 0.62, "end": 1.05, "highlight": false },
+        { "word": "yahi", "start": 1.05, "end": 1.32, "highlight": false },
+        { "word": "galti", "start": 1.32, "end": 1.72, "highlight": true },
+        { "word": "karte", "start": 1.72, "end": 2.08, "highlight": false },
+        { "word": "hain!", "start": 2.08, "end": 2.55, "highlight": true }
+      ]
+    }
+  ]
+}
