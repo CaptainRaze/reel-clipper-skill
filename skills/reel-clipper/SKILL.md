@@ -35,7 +35,7 @@ As soon as the user invokes this skill with a video link (for example:
   - Number of reels: **Top 3** (default)
   - Duration per reel: **30–60s** (max 90s)
   - Caption style: **`hormozi`** (bold yellow active-word pop) | `neon` | `minimal` | `boxed`
-  - Reframing mode: **`smart-crop`** (face-centered) | `center-crop` | `blur-pad` (best for screen recordings/wide shots)
+  - Reframing mode: **`smart-crop`** (talking head / podcast) | **`gaming-pip`** (gameplay + compact top-left rectangular facecam!) | `center-crop` | `blur-pad` (wide screen recordings)
 
 Wait for the user's answer before running transcription or rendering.
 
@@ -68,6 +68,15 @@ python <skill_dir>/scripts/download_video.py \
 Read `metadata.json` from the output directory:
 - Note `title`, `duration`, `chapters`, and especially `heatmap_peaks` (YouTube "Most Replayed" spikes — strong signals for high-retention moments!).
 - Note `subtitle_files` (VTT fallback if Whisper is unavailable).
+
+**Mandatory Layout Check (Inspect 1 Frame Before Choosing Reframe Mode):**
+Extract one sample frame (`ffmpeg -y -ss 10 -i source.mp4 -frames:v 1 sample_frame.png`) and inspect it visually:
+- If the video is **gaming / reaction / screen-capture with a corner facecam**: **ALWAYS use `"reframe_mode": "gaming-pip"`**! NEVER use a huge vertical split-screen facecam stack and NEVER center-crop gameplay (which hides action & HUD!). Record the exact pixel boxes in `clip_plan.json`:
+  - `"facecam_crop": [x, y, w, h]` (crop tightly inside any webcam border)
+  - `"gameplay_crop": [x, y, w, h]` (exclude the side column containing the baked-in webcam so it isn't duplicated inside gameplay!)
+  *(If omitted, `render_reel.py` auto-detects the corner facecam via OpenCV and trims its column automatically.)*
+- If the video is a **single talking head**: use `"smart-crop"`.
+- If the video has **2+ wide speakers or full-frame screen demo with no facecam**: use `"blur-pad"`.
 
 ### Step 4 — Transcribe with Word-Level Timestamps
 
@@ -152,7 +161,11 @@ This script:
 - Uses **fast input-level seeking** (`-ss`/`-t` before `-i`) instead of decoding from `0:00`
 - Generates strictly non-overlapping animated word-by-word `.ass` captions (+ `.srt` sidecar) locked to the **safe-zone blueprint** (`y: 1125–1275`, `MarginR=215` clear of buttons, hook banner in `y: 310–510`, optional `overlay_image` in `y: 1295–1610`)
 - Prepends any `hook_teaser` with a crisp white-flash transition and synced audio
-- Reframes to `1080×1920` (9:16) aligning speaker **eyeline near `y≈38.5%` (`740px`)** using fast `smart-crop` (7-frame OpenCV face/eye centering), `center-crop`, or downscaled `blur-pad` (16:9 frame positioned at `y=530` with hook above & captions cleanly below!)
+- Reframes to `1080×1920` (9:16):
+  - **`gaming-pip`**: BIG crystal-clear gameplay (`1080px` wide at `y=500`, zero duplicate webcam) + **compact rectangular facecam PiP (`316×210`) in the top-left corner** (`x=40, y=264`) + hook banner neatly beside facecam + captions cleanly below gameplay (`MarginR=225`, `MarginV≥510` clear of YouTube Shorts & Instagram Reels buttons!)
+  - **`smart-crop`**: aligns speaker **eyeline near `y≈38.5%` (`740px`)** using fast 7-frame OpenCV face/eye centering
+  - **`blur-pad`**: 16:9 frame positioned at `y=530` with hook above & captions cleanly below!
+  - **`center-crop`**: centered 9:16 crop
 - Polishes audio with zero-buffer dynamics (`acompressor` + `alimiter`) for smooth playback with no audio drift
 - Auto-detects a working hardware H.264 encoder (`nvenc`, `videotoolbox`, `qsv`, `amf`) and falls back to `libx264 -preset veryfast -crf 21`
 - Enforces smooth constant frame rate (`30fps` CFR, `-profile:v high -level 4.1 -g 60`, `yuv420p`, `+faststart`, `-shortest`)

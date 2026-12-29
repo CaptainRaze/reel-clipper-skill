@@ -198,6 +198,7 @@ def build_ass_and_srt(
     hook_duration: float = 3.2,
     max_words: int = 3,
     margin_v: int = 665,
+    layout: str = "standard",
 ) -> tuple[str, str]:
     style = STYLES.get(style_name, STYLES["hormozi"])
     norm_words = _normalize_words(words)
@@ -207,6 +208,7 @@ def build_ass_and_srt(
     use_upper = bool(style["uppercase"]) and script_type == "latin"
 
     # Reels / Shorts / TikTok safe-zone layout (1080x1920):
+    # Standard ("smart-crop" / "center-crop" / "blur-pad"):
     # - Top danger zone:    y 0-290   (avoid completely)
     # - Text hook zone:     y 310-510 (Alignment=8, MarginV=320)
     # - Eyeline zone:       y 690-795 (handled by smart-crop / blur-pad in render_reel.py)
@@ -214,6 +216,35 @@ def build_ass_and_srt(
     # - Images zone:        y 1295-1610 (handled by optional overlay_image in render_reel.py)
     # - Right buttons zone: x 865-1080 (MarginR=215 keeps text clear of UI buttons)
     # - Bottom danger zone: y 1630-1920 (avoid completely)
+    #
+    # Gaming PiP ("gaming-pip"):
+    # - Top-left rectangular facecam: x=40..364, y=264..482
+    # - Text hook beside facecam:     x=388..855, y=296..460 (Alignment=7, MarginL=388, MarginR=225, MarginV=296)
+    # - Full crisp gameplay:          x=0..1080, y=500..1288 (approx 1080x788)
+    # - Captions below gameplay:      x=80..855, y=1305..1410 (Alignment=2, MarginL=80, MarginR=225, MarginV=510)
+    if layout == "gaming-pip":
+        cap_style = (
+            f"Style: Caption,{font_name},{min(int(style['font_size']), 66)},{style['primary']},{style['active']},"
+            f"{style['outline']},{style['back']},-1,0,0,0,100,100,1,0,{style['border_style']},"
+            f"{style['outline_w']},{style['shadow']},2,80,225,{margin_v},1"
+        )
+        hook_style = (
+            f"Style: HookBanner,{font_name},44,&H00000000&,&H00000000&,&H0000EAFF&,&H0000EAFF&,"
+            f"-1,0,0,0,100,100,1,0,3,14,0,7,388,225,296,1"
+        )
+        hook_wrap_chars = 18
+    else:
+        cap_style = (
+            f"Style: Caption,{font_name},{style['font_size']},{style['primary']},{style['active']},"
+            f"{style['outline']},{style['back']},-1,0,0,0,100,100,1,0,{style['border_style']},"
+            f"{style['outline_w']},{style['shadow']},2,95,215,{margin_v},1"
+        )
+        hook_style = (
+            f"Style: HookBanner,{font_name},58,&H00000000&,&H00000000&,&H0000EAFF&,&H0000EAFF&,"
+            f"-1,0,0,0,100,100,1,0,3,18,0,8,95,215,320,1"
+        )
+        hook_wrap_chars = 20
+
     header = f"""[Script Info]
 Title: Reel Clipper Real-Time Captions
 ScriptType: v4.00+
@@ -224,8 +255,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},{style['font_size']},{style['primary']},{style['active']},{style['outline']},{style['back']},-1,0,0,0,100,100,1,0,{style['border_style']},{style['outline_w']},{style['shadow']},2,95,215,{margin_v},1
-Style: HookBanner,{font_name},58,&H00000000&,&H00000000&,&H0000EAFF&,&H0000EAFF&,-1,0,0,0,100,100,1,0,3,18,0,8,95,215,320,1
+{cap_style}
+{hook_style}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -235,7 +266,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     srt_entries: list[str] = []
 
     if hook_text and hook_text.strip():
-        banner = _wrap_banner_text(hook_text)
+        banner = _wrap_banner_text(hook_text, max_chars_per_line=hook_wrap_chars)
         banner_anim = r"{\fad(120,220)\fscx92\fscy92\t(0,140,\fscx100\fscy100)}"
         dialogue_lines.append(
             f"Dialogue: 1,{_format_ass_time(0.0)},{_format_ass_time(hook_duration)},HookBanner,,0,0,0,,{banner_anim}{banner}"
@@ -303,6 +334,12 @@ def main() -> int:
         default=665,
         help="Vertical bottom margin for safe-zone caption placement (default: 665 -> y≈1200 center).",
     )
+    parser.add_argument(
+        "--layout",
+        choices=("standard", "gaming-pip"),
+        default="standard",
+        help="Layout preset: standard (safe-zone vertical) or gaming-pip (top-left rectangular facecam).",
+    )
     args = parser.parse_args()
 
     payload = json.loads(Path(args.words).read_text(encoding="utf-8"))
@@ -315,6 +352,7 @@ def main() -> int:
         hook_duration=args.hook_duration,
         max_words=args.max_words,
         margin_v=args.margin_v,
+        layout=args.layout,
     )
 
     out_ass = Path(args.out_ass).expanduser().resolve()

@@ -33,6 +33,15 @@ IMAGE_ZONE_TOP_Y = 320       # Alternate images zone under top hook: y 320..560
 IMAGE_ZONE_TOP_H = 240
 IMAGE_ZONE_MAX_W = 680
 
+# Gaming PiP ("gaming-pip") constants: big crystal-clear gameplay + compact top-left rectangular facecam.
+GAMING_PIP_X = 40
+GAMING_PIP_Y = 264
+GAMING_PIP_W = 316
+GAMING_PIP_H = 210
+GAMING_PIP_BORDER = 4
+GAMING_GAMEPLAY_Y = 500
+GAMING_MARGIN_V = 510        # Captions sit cleanly below gameplay at y~1305..1410 (clear of YT/IG bottom UI)
+
 
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower()).strip("-")
@@ -214,6 +223,151 @@ def _detect_face_focus(video_path: Path, start: float, end: float, src_w: int, s
         return None, None
 
 
+def _detect_corner_facecam(
+    video_path: Path,
+    start: float,
+    end: float,
+    src_w: int,
+    src_h: int,
+) -> tuple[tuple[int, int, int, int] | None, tuple[int, int, int, int] | None]:
+    """Auto-detect a small corner facecam box (x, y, w, h) and matching gameplay crop (no duplicate facecam)."""
+    if importlib.util.find_spec("cv2") is None:
+        return None, None
+    try:
+        import cv2  # type: ignore
+
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            return None, None
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        cascade = cv2.CascadeClassifier(cascade_path)
+
+        duration = max(0.5, end - start)
+        sample_count = min(7, max(3, int(duration / 6.0) + 2))
+        step = duration / sample_count
+        corner_hits: list[tuple[float, float, float, float]] = []
+
+        for i in range(sample_count):
+            ts = start + (i + 0.5) * step
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(ts * fps))
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            scale = 480.0 / max(frame.shape[1], 1)
+            small = cv2.resize(frame, (480, max(1, int(frame.shape[0] * scale))))
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            faces = cascade.detectMultiScale(gray, scaleFactor=1.18, minNeighbors=4, minSize=(18, 18))
+            for (fx, fy, fw, fh) in faces:
+                cx = (fx + fw / 2.0) / scale
+                cy = (fy + fh / 2.0) / scale
+                # Accept faces sitting in left/right edge corner quadrants (typical streamer overlays).
+                in_side = cx > src_w * 0.65 or cx < src_w * 0.35
+                in_vert = cy < src_h * 0.45 or cy > src_h * 0.58
+                if in_side and in_vert:
+                    corner_hits.append((cx, cy, fw / scale, fh / scale))
+
+        cap.release()
+        if not corner_hits:
+            return None, None
+
+        corner_hits.sort(key=lambda item: item[0])
+        mid = len(corner_hits) // 2
+        cx, cy, fw, fh = corner_hits[mid]
+        # Build a clean 3:2 rectangular facecam crop with comfortable headroom around detected face.
+        fc_w = int(round(max(fw * 3.1, src_w * 0.19)))
+        fc_w = min(fc_w, int(src_w * 0.30))
+        fc_h = int(round(fc_w * (2.0 / 3.0)))
+        fc_w -= fc_w % 2
+        fc_h -= fc_h % 2
+        fc_x = int(max(0, min(src_w - fc_w, round(cx - fc_w / 2.0))))
+        fc_y = int(max(0, min(src_h - fc_h, round(cy - fc_h * 0.46))))
+
+        # Trim the facecam column out of gameplay so the webcam isn't duplicated inside gameplay.
+        if cx > src_w * 0.60:
+            gp_w = max(int(src_w * 0.72), fc_x - 10)
+            gp_w -= gp_w % 2
+            gp_crop = (0, 0, gp_w, src_h - (src_h % 2))
+        else:
+            gp_x = min(int(src_w * 0.28), fc_x + fc_w + 10)
+            gp_w = src_w - gp_x
+            gp_w -= gp_w % 2
+            gp_crop = (gp_x, 0, gp_w, src_h - (src_h % 2))
+        return (fc_x, fc_y, fc_w, fc_h), gp_crop
+    except Exception:
+        return None, None
+
+
+def _clamp_box(raw: Any, src_w: int, src_h: int) -> tuple[int, int, int, int] | None:
+    if not (isinstance(raw, (list, tuple)) and len(raw) == 4):
+        return None
+    x, y, w, h = (int(round(float(v))) for v in raw)
+    x = max(0, min(src_w - 2, x))
+    y = max(0, min(src_h - 2, y))
+    w = max(2, min(src_w - x, w))
+    h = max(2, min(src_h - y, h))
+    w -= w % 2
+    h -= h % 2
+    return (x, y, w, h)
+
+
+def _build_gaming_pip_filter(
+    src_w: int,
+    src_h: int,
+    fc_box: tuple[int, int, int, int] | None,
+    gp_box: tuple[int, int, int, int] | None,
+) -> tuple[str, int]:
+    """Build crystal-clear gameplay + compact top-left rectangular facecam PiP layout.
+
+    Returns (filter_expression_taking_[cv]_producing_[vr], gameplay_bottom_y).
+    """
+    gx, gy, gw, gh = gp_box if gp_box else (0, 0, src_w - (src_w % 2), src_h - (src_h % 2))
+    gp_scaled_h = int(round(TARGET_W * (gh / max(gw, 1))))
+    gp_scaled_h -= gp_scaled_h % 2
+    # Cap gameplay height so captions + bottom YT/IG UI always have clean breathing room.
+    max_gp_h = 800
+    if gp_scaled_h > max_gp_h:
+        gp_scaled_h = max_gp_h
+        gp_fit = f"scale={TARGET_W}:{gp_scaled_h}:force_original_aspect_ratio=decrease:flags=bicubic"
+    else:
+        gp_fit = f"scale={TARGET_W}:{gp_scaled_h}:flags=bicubic"
+    gp_bottom_y = GAMING_GAMEPLAY_Y + gp_scaled_h
+
+    if fc_box:
+        fx, fy, fw, fh = fc_box
+        pad_w = GAMING_PIP_W + GAMING_PIP_BORDER * 2
+        pad_h = GAMING_PIP_H + GAMING_PIP_BORDER * 2
+        expr = (
+            f"split=3[rawbg][rawgp][rawfc];"
+            f"[rawbg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop=270:480,gblur=sigma=8,eq=brightness=-0.18,"
+            f"scale={TARGET_W}:{TARGET_H}:flags=fast_bilinear[gbg];"
+            f"[rawgp]crop={gw}:{gh}:{gx}:{gy},{gp_fit}[ggp];"
+            f"[rawfc]crop={fw}:{fh}:{fx}:{fy},"
+            f"scale={GAMING_PIP_W}:{GAMING_PIP_H}:force_original_aspect_ratio=increase:flags=bicubic,"
+            f"crop={GAMING_PIP_W}:{GAMING_PIP_H},"
+            f"pad={pad_w}:{pad_h}:{GAMING_PIP_BORDER}:{GAMING_PIP_BORDER}:#FFE600[gfc];"
+            f"[gbg][ggp]overlay=(W-w)/2:{GAMING_GAMEPLAY_Y}[gbg1];"
+            f"[gbg1][gfc]overlay={GAMING_PIP_X}:{GAMING_PIP_Y},"
+            f"drawbox=x=0:y={GAMING_GAMEPLAY_Y - 2}:w={TARGET_W}:h=3:color=#FFE600@0.85:t=fill,"
+            f"drawbox=x=0:y={gp_bottom_y}:w={TARGET_W}:h=3:color=#FFE600@0.85:t=fill,setsar=1"
+        )
+        return expr, gp_bottom_y
+
+    # No corner facecam detected: show clean full gameplay on blurred bg (never blind-zoom).
+    expr = (
+        f"split=2[rawbg][rawgp];"
+        f"[rawbg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+        f"crop=270:480,gblur=sigma=8,eq=brightness=-0.18,"
+        f"scale={TARGET_W}:{TARGET_H}:flags=fast_bilinear[gbg];"
+        f"[rawgp]crop={gw}:{gh}:{gx}:{gy},{gp_fit}[ggp];"
+        f"[gbg][ggp]overlay=(W-w)/2:{GAMING_GAMEPLAY_Y},"
+        f"drawbox=x=0:y={GAMING_GAMEPLAY_Y - 2}:w={TARGET_W}:h=3:color=#FFE600@0.85:t=fill,"
+        f"drawbox=x=0:y={gp_bottom_y}:w={TARGET_W}:h=3:color=#FFE600@0.85:t=fill,setsar=1"
+    )
+    return expr, gp_bottom_y
+
+
 def _build_reframe_filter(
     src_w: int,
     src_h: int,
@@ -294,8 +448,27 @@ def _render_single_reel(
 
     focus_x = None
     eye_y = None
-    if reframe_mode == "smart-crop":
-        focus_x, eye_y = _detect_face_focus(source_video, start, end, src_w, src_h)
+    facecam_box: tuple[int, int, int, int] | None = None
+    gameplay_box: tuple[int, int, int, int] | None = None
+    is_gaming_pip = reframe_mode == "gaming-pip"
+
+    if is_gaming_pip:
+        facecam_box = _clamp_box(clip.get("facecam_crop"), src_w, src_h)
+        gameplay_box = _clamp_box(clip.get("gameplay_crop"), src_w, src_h)
+        if facecam_box is None:
+            auto_fc, auto_gp = _detect_corner_facecam(source_video, start, end, src_w, src_h)
+            facecam_box = auto_fc
+            if gameplay_box is None:
+                gameplay_box = auto_gp
+        reframe_expr, gp_bottom_y = _build_gaming_pip_filter(src_w, src_h, facecam_box, gameplay_box)
+        default_cap_margin_v = max(GAMING_MARGIN_V, TARGET_H - gp_bottom_y - 118)
+        ass_layout = "gaming-pip"
+    else:
+        if reframe_mode == "smart-crop":
+            focus_x, eye_y = _detect_face_focus(source_video, start, end, src_w, src_h)
+        reframe_expr = _build_reframe_filter(src_w, src_h, reframe_mode, focus_x, eye_y)
+        default_cap_margin_v = DEFAULT_MARGIN_V
+        ass_layout = "standard"
 
     # Generate real-time ASS + SRT sidecar files inside the Reels/Shorts safe zone.
     ass_path = out_dir / f"{clip_id}_{slug}.ass"
@@ -307,14 +480,14 @@ def _render_single_reel(
         hook_text=hook_text,
         hook_duration=float(clip.get("hook_duration", 3.2)),
         max_words=int(clip.get("max_words", 3)),
-        margin_v=int(clip.get("margin_v", DEFAULT_MARGIN_V)),
+        margin_v=int(clip.get("margin_v", default_cap_margin_v)),
+        layout=ass_layout,
     )
     ass_path.write_text(ass_text, encoding="utf-8")
     srt_path.write_text(srt_text, encoding="utf-8")
 
     out_mp4 = out_dir / f"{clip_id}_{slug}.mp4"
     escaped_ass = _escape_ass_path(ass_path)
-    reframe_expr = _build_reframe_filter(src_w, src_h, reframe_mode, focus_x, eye_y)
 
     # Fast input-level seeking (-ss / -t before -i) skips decoding the video from 0:00!
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "0"]
@@ -444,6 +617,8 @@ def _render_single_reel(
         "reframe_mode": reframe_mode,
         "face_focus_x": focus_x,
         "face_eye_y": eye_y,
+        "facecam_crop": list(facecam_box) if facecam_box else None,
+        "gameplay_crop": list(gameplay_box) if gameplay_box else None,
         "social_caption": clip.get("social_caption", ""),
     }
 

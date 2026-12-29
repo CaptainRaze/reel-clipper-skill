@@ -1,30 +1,11 @@
-<p align="center">
-  <img src="./assets/social-preview.png" alt="reel-clipper-skill — Turn long videos into viral 9:16 Reels, Shorts & TikToks" width="100%" />
-</p>
-
-<h1 align="center">Reel Clipper AI Skill</h1>
-
-<p align="center">
-  <strong>Turn any long-form video link into scroll-stopping 9:16 Reels, YouTube Shorts &amp; TikToks — with first-3-second hooks, smart face-crop, and real-time word-by-word captions in English, Hinglish, Hindi &amp; more.</strong>
-</p>
-
-<p align="center">
-  <a href="https://github.com/CaptainRaze/reel-clipper-skill/actions/workflows/ci.yml"><img src="https://github.com/CaptainRaze/reel-clipper-skill/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/CaptainRaze/reel-clipper-skill/releases"><img src="https://img.shields.io/github/v/release/CaptainRaze/reel-clipper-skill?style=flat-square" alt="Latest Release" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/FFmpeg-9%3A16%20H.264-007808?style=flat-square&logo=ffmpeg&logoColor=white" alt="FFmpeg" />
-  <a href="https://github.com/CaptainRaze/reel-clipper-skill/stargazers"><img src="https://img.shields.io/github/stars/CaptainRaze/reel-clipper-skill?style=flat-square" alt="GitHub Stars" /></a>
-</p>
-
----
+# Reel Clipper AI Skill
 
 Turn any long-form video link (YouTube, podcasts, X/Twitter, Vimeo, or local `.mp4`) into scroll-stopping **9:16 vertical Reels / Shorts / TikToks** — with:
 
 - **AI Best-Moment Detection** — scores segments out of 100 using transcript storytelling cues + YouTube "Most Replayed" heatmap peaks.
 - **First-3-Second Hooks** — every reel grabs attention from `0:00–0:03` using direct peak opens, prepended cold-open teasers with a crisp flash transition, and bold top hook banners.
 - **Real-Time Word-by-Word Captions** — animated pop-in karaoke subtitles locked to the strict **9:16 safe-zone blueprint** (hook in `y: 310–510`, eyeline at `~38.5%`, captions in `y: 1125–1275`, images slot in `y: 1295–1610`, clear of top/bottom/right-button danger zones) in **English, Hinglish (Romanized Hindi + English), Hindi, Spanish, Arabic, or any language** you pick.
-- **Smart Auto-Reframing** — OpenCV speaker face-centering (`smart-crop`), `center-crop`, or blurred vertical fill (`blur-pad`).
+- **Smart Auto-Reframing & Gaming PiP** — OpenCV speaker face/eye centering (`smart-crop`), **`gaming-pip`** (BIG crystal-clear gameplay + compact rectangular top-left facecam PiP, zero duplicate webcam!), `center-crop`, or blurred vertical fill (`blur-pad`).
 - **Fast & Smooth Zero-Lag Rendering** — single-pass `yt-dlp` download (prefers ≤30fps H.264), fast `faster-whisper` (`auto` model + 16kHz WAV + `beam_size=1`), input-level `-ss` seeking, auto hardware H.264 encoding (`nvenc`/`videotoolbox`/`qsv`/`amf` with `libx264 veryfast` fallback), downscaled `blur-pad`, and strict 30fps CFR (`High@L4.1`, `yuv420p`, `+faststart`).
 - **Creator-Ready Output** — `1080×1920` H.264/AAC MP4 + `.ass` + `.srt` + ready-to-post caption & hashtags.
 
@@ -92,12 +73,9 @@ The AI will immediately **ask you which caption language you want**:
 reel-clipper-skill/
 ├── INSTALL.md                                      # Step-by-step agent install instructions
 ├── README.md
-├── CONTRIBUTING.md                                 # Contribution guidelines
 ├── plugin.json                                     # Antigravity plugin manifest
 ├── requirements.txt                                # yt-dlp, faster-whisper, opencv-python-headless
 ├── install.sh / install.ps1                        # Optional shell installers
-├── assets/
-│   └── social-preview.png                          # Repo banner (1280×640)
 ├── examples/
 │   └── sample_clip_plan.json                       # Reference clip plan schema
 └── skills/
@@ -120,19 +98,6 @@ reel-clipper-skill/
 ```
 
 ---
-
-## Pair With `youtube-automation-mcp` (Full AI Creator Stack)
-
-Turn this skill into an end-to-end automated pipeline:
-
-1. **Clip** long videos into 9:16 Reels/Shorts with **`reel-clipper-skill`** *(this repo)*
-2. **Optimize & schedule** uploads, research keywords, check thumbnails/audio loudness, and diagnose retention cliffs with **[`youtube-automation-mcp`](https://github.com/CaptainRaze/youtube-automation-mcp)**
-
----
-
-## Contributing
-
-Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) or open an issue/PR.
 
 ## License
 
